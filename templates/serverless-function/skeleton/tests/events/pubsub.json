@@ -1,0 +1,9 @@
+{
+  "message": {
+    "data": "eyJydW5fZGF0ZSI6ICIyMDI0LTAxLTAxIn0=",
+    "messageId": "1234567890",
+    "publishTime": "2024-01-01T06:00:00Z",
+    "attributes": {}
+  },
+  "subscription": "projects/my-project/subscriptions/{{project_slug}}-push"
+}

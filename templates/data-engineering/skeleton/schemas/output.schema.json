@@ -1,0 +1,11 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "{{project_slug}} output row",
+  "type": "object",
+  "required": ["id", "load_date"],
+  "properties": {
+    "id": {"type": "string", "description": "Natural key from the source"},
+    "name": {"type": "string"},
+    "load_date": {"type": "string", "format": "date", "description": "Partition column"}
+  }
+}

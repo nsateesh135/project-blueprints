@@ -1,0 +1,194 @@
+[template]
+name = "ML model (classic / tabular)"
+summary = "Features → train → evaluate → predict: tracked experiments, versioned data, registry, serving, drift."
+
+[template.detect]
+files = ["notebooks/**", "configs/params.y*ml", "params.yaml", "dvc.yaml", "**/*.dvc", "**/train.py", "MLproject"]
+contains = [
+  { glob = "**/*.py", pattern = "^\\s*(from|import) (sklearn|xgboost|lightgbm|catboost|torch|tensorflow|mlflow|wandb)" },
+]
+
+# ─────────────────────────────── dev
+
+[[rule]]
+id = "ml.docker"
+stage = "dev"
+title = "Training runs in a container (Dockerfile)"
+why = "Reproducible training: same library versions locally, in CI and on the training service."
+any = ["Dockerfile", "**/Dockerfile"]
+fix = "Copy templates/ml-model/skeleton/Dockerfile + .dockerignore."
+
+[[rule]]
+id = "ml.params"
+stage = "dev"
+title = "Hyperparameters and paths in a config file, not in code"
+why = "Every run is described by a diffable file; experiments differ by config only."
+any = ["configs/*.y*ml", "params.yaml", "conf/**/*.yaml", "config/*.y*ml"]
+fix = "Copy skeleton/configs/params.yaml and load it in config.py."
+
+[[rule]]
+id = "ml.package-layout"
+stage = "dev"
+severity = "should"
+title = "Code split into features / train / evaluate / predict modules"
+why = "Notebook logic that only lives in cells can't be tested, scheduled or served."
+any = ["src/**/train.py", "src/**/training/*.py"]
+fix = "Move logic from notebooks into src/<pkg>/{features,train,evaluate,predict}.py."
+
+[[rule]]
+id = "ml.notebooks-separate"
+stage = "dev"
+severity = "should"
+title = "Notebooks kept in notebooks/ for exploration only, outputs stripped"
+why = "Notebook outputs leak data and make diffs unreadable; pipelines shouldn't depend on them."
+when = ["**/*.ipynb"]
+any = ["notebooks/*"]
+fix = "Move notebooks to notebooks/, enable nbstripout (base pre-commit)."
+
+[[rule]]
+id = "ml.seed"
+stage = "dev"
+severity = "should"
+title = "Random seeds fixed"
+why = "Same data + config should give the same model."
+contains = { glob = "**/*.{py,yaml,yml}", pattern = "random_state|seed" }
+fix = "Set seed in params.yaml and pass it to every random component."
+
+[[rule]]
+id = "ml.sample-data"
+stage = "dev"
+severity = "should"
+title = "Small sample dataset for local runs and tests"
+why = "Pipeline tests run in seconds without the real data."
+any = ["data/sample/*", "tests/fixtures/*", "tests/data/*"]
+fix = "Commit a few hundred anonymised rows to data/sample/."
+
+# ─────────────────────────────── staging
+
+[[rule]]
+id = "ml.tracking"
+stage = "staging"
+title = "Experiment tracking (params, metrics, artefacts per run)"
+why = "Know which data + code + params produced which model and score."
+contains = { glob = "**/*.py", pattern = "mlflow|wandb|neptune|comet_ml|aim\\.Run|vertexai|sagemaker\\.experiments" }
+fix = "Use skeleton tracking.py (MLflow); set MLFLOW_TRACKING_URI."
+
+[[rule]]
+id = "ml.data-versioning"
+stage = "staging"
+severity = "should"
+title = "Training data versioned (DVC / dated snapshots / table snapshots)"
+why = "A model can only be reproduced if its exact training data can be."
+any = ["dvc.yaml", "**/*.dvc", ".dvc/config"]
+contains = { glob = "**/*.{py,yaml,yml}", pattern = "data_version|snapshot|FOR SYSTEM_TIME AS OF|lakefs" }
+fix = "dvc init + dvc.yaml stages (skeleton), or train from dated, immutable snapshots."
+
+[[rule]]
+id = "ml.baseline"
+stage = "staging"
+title = "Baseline metrics recorded"
+why = "A model is only 'good' relative to a naive baseline and the current prod model."
+any = ["metrics/*.json", "reports/metrics*", "metrics.json"]
+fix = "Copy skeleton/metrics/baseline.json; update it when a model is promoted."
+
+[[rule]]
+id = "ml.pipeline-tests"
+stage = "staging"
+title = "Tests for features and an end-to-end train on sample data"
+why = "Catches broken features and pipeline wiring before an expensive training run."
+any = ["tests/**/test_train*.py", "tests/**/test_pipeline*.py", "tests/**/test_features*.py"]
+fix = "Copy skeleton tests/test_features.py and tests/test_train.py."
+
+[[rule]]
+id = "ml.metric-gate"
+stage = "staging"
+title = "Metric thresholds enforced in CI (model must beat baseline)"
+why = "Stops a worse model from being merged or promoted."
+contains = { glob = "**/*.{py,yaml,yml}", pattern = "min_[a-z0-9_]+|threshold" }
+fix = "Set thresholds in params.yaml; evaluate.py exits non-zero below them; CI runs `make evaluate`."
+
+[[rule]]
+id = "ml.model-ci"
+stage = "staging"
+title = "CI trains on sample data and evaluates"
+why = "Every PR proves the pipeline still runs end to end."
+contains = { glob = ".github/workflows/*.y*ml", pattern = "make (train|evaluate)|train\\.py|evaluate" }
+fix = "Copy skeleton/.github/workflows/model-ci.yml."
+
+# ─────────────────────────────── prod
+
+[[rule]]
+id = "ml.model-card"
+stage = "prod"
+title = "Model card: data, metrics, intended use, limitations, fairness"
+why = "Reviewers and users know what the model is fit for."
+any = ["docs/model-card.md", "MODEL_CARD.md", "model_card.md"]
+fix = "Fill skeleton docs/model-card.md."
+
+[[rule]]
+id = "ml.registry"
+stage = "prod"
+title = "Models registered with a version (registry), not copied files"
+why = "Serving pulls a named version; promotion and rollback are a pointer change."
+contains = { glob = "**/*.{py,yml,yaml}", pattern = "register_model|registered_model|model_registry|ai models upload|create-model-package|ModelPackage" }
+fix = "mlflow.register_model / Vertex AI Model Registry / SageMaker Model Registry (see deploy.yml overlay)."
+
+[[rule]]
+id = "ml.serving"
+stage = "prod"
+title = "Serving path defined (batch prediction job or endpoint)"
+why = "A model that only exists in a notebook delivers nothing."
+any = ["src/**/predict.py", "src/**/serve.py", "src/**/app.py"]
+fix = "Copy skeleton predict.py (batch) or add a FastAPI endpoint."
+
+[[rule]]
+id = "ml.cd"
+stage = "prod"
+title = "Continuous training/deployment pipeline"
+why = "Retrain → evaluate → register → deploy runs the same way every time."
+any = [".github/workflows/deploy*.y*ml", ".github/workflows/train*.y*ml", "cloudbuild*.yaml", "pipelines/*.py", "buildspec.yml"]
+fix = "Scaffold with --cloud gcp|aws to get .github/workflows/deploy.yml."
+
+[[rule]]
+id = "ml.drift"
+stage = "prod"
+title = "Drift and performance monitoring"
+why = "Input data shifts; accuracy decays silently without monitoring."
+any = ["monitoring/*.py", "monitoring/*"]
+contains = { glob = "**/*.py", pattern = "drift|psi|population_stability|evidently|model_monitoring" }
+fix = "Copy skeleton monitoring/drift.py and alert when PSI > 0.2."
+
+[[rule]]
+id = "ml.retrain-schedule"
+stage = "prod"
+severity = "should"
+title = "Retraining schedule or trigger"
+why = "Models go stale; retraining shouldn't depend on someone remembering."
+contains = { glob = "**/*.{yml,yaml,tf,py}", pattern = "schedule:|cron|google_cloud_scheduler_job|aws_scheduler_schedule" }
+fix = "Weekly `schedule:` in the deploy workflow, or an orchestrator DAG."
+
+[[rule]]
+id = "ml.rollback"
+stage = "prod"
+title = "Rollback to the previous model version documented"
+why = "A bad model must be reverted in minutes, not retrained."
+contains = { glob = "docs/runbook.md", pattern = "previous model|model version|roll ?back" }
+fix = "Runbook section: how to point serving at the previous registry version."
+
+[[rule]]
+id = "ml.fairness"
+stage = "prod"
+severity = "should"
+manual = true
+title = "Bias / fairness checked across relevant segments"
+why = "Aggregate metrics hide segments where the model fails."
+fix = "Report metrics per segment in evaluate.py; record findings in the model card."
+
+[[rule]]
+id = "ml.train-serve-parity"
+stage = "prod"
+severity = "should"
+manual = true
+title = "Same feature code used in training and serving"
+why = "Training/serving skew is the most common silent ML bug."
+fix = "Both train.py and predict.py call features.build_features()."

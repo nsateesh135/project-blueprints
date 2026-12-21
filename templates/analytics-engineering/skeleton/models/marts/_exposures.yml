@@ -1,0 +1,14 @@
+version: 2
+
+exposures:
+  - name: sales_dashboard
+    label: Sales overview
+    type: dashboard
+    maturity: medium
+    url: https://lookerstudio.google.com/
+    description: TODO — what the dashboard answers and who uses it.
+    depends_on:
+      - ref('fct_orders')
+      - ref('dim_customers')
+    owner:
+      name: TODO

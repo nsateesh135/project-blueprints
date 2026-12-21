@@ -1,0 +1,27 @@
+# One file describes a run. Copy it for experiments (configs/exp-<name>.yaml).
+seed: 42
+
+data:
+  train_path: data/sample/train.csv
+  predict_path: data/sample/train.csv
+  target: label
+  test_size: 0.25
+  version: sample-v1          # DVC tag / snapshot date of the real data
+
+features:
+  numeric: [x1, x2]
+  categorical: [segment]
+
+model:
+  type: logistic_regression
+  params:
+    max_iter: 500
+
+thresholds:                   # evaluate.py fails below these (CI + promotion gate)
+  min_roc_auc: 0.70
+  min_accuracy: 0.65
+
+paths:
+  model: models/model.joblib
+  metrics: metrics/latest.json
+  predictions: data/predictions/predictions.csv

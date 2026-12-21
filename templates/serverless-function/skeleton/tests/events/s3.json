@@ -1,0 +1,12 @@
+{
+  "Records": [
+    {
+      "eventSource": "aws:s3",
+      "eventName": "ObjectCreated:Put",
+      "s3": {
+        "bucket": {"name": "my-landing-bucket"},
+        "object": {"key": "incoming/2024-01-01/file.csv", "size": 1024, "eTag": "abc123"}
+      }
+    }
+  ]
+}

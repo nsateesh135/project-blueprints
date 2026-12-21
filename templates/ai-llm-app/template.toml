@@ -1,0 +1,174 @@
+[template]
+name = "AI / LLM application"
+summary = "LLM apps, RAG and agents: versioned prompts, evals, guardrails, cost & tracing, fallback model."
+
+[template.detect]
+files = ["prompts/**", "evals/**", "**/rag/*.py", "**/guardrails*.py"]
+contains = [
+  { glob = "**/*.py", pattern = "^\\s*(import anthropic|from anthropic|from openai|import openai|from langchain|from llama_index|import litellm)" },
+]
+
+# ─────────────────────────────── dev
+
+[[rule]]
+id = "ai.docker"
+stage = "dev"
+title = "Runs in a container locally (Dockerfile)"
+why = "Same runtime locally, in CI and when deployed."
+any = ["Dockerfile", "**/Dockerfile"]
+fix = "Copy templates/ai-llm-app/skeleton/Dockerfile + .dockerignore."
+
+[[rule]]
+id = "ai.prompts-as-files"
+stage = "dev"
+title = "Prompts live in versioned files, not inline strings"
+why = "Prompt changes are reviewable diffs and evals can pin a prompt version."
+any = ["prompts/*", "**/prompts/*.md", "**/prompts/*.txt", "**/prompts/*.y*ml", "**/prompts/*.j2"]
+fix = "Move system prompts to prompts/<name>.v1.md and load them with prompts.py."
+
+[[rule]]
+id = "ai.model-config"
+stage = "dev"
+title = "Model ID and parameters come from config, not hard-coded at call sites"
+why = "Switching or upgrading the model is a config change, and evals can compare models."
+contains = { glob = "**/*.py", pattern = "(LLM_MODEL|MODEL_ID|MODEL_NAME)" }
+fix = "Read LLM_MODEL / LLM_FALLBACK_MODEL / LLM_EFFORT from env in config.py."
+
+[[rule]]
+id = "ai.llm-wrapper"
+stage = "dev"
+severity = "should"
+title = "One thin LLM client wrapper (all calls go through it)"
+why = "A single place for retries, cost tracking, tracing, fallback and provider swaps."
+any = ["src/**/llm.py", "src/**/llm/*.py", "**/llm_client.py", "**/client.py"]
+fix = "Copy skeleton/src/<pkg>/llm.py."
+
+[[rule]]
+id = "ai.sample-inputs"
+stage = "dev"
+severity = "should"
+title = "Example inputs to try locally"
+why = "Fast manual iteration without production data."
+any = ["evals/*.jsonl", "evals/*.json", "examples/*", "tests/fixtures/*"]
+fix = "Add a few representative questions to evals/golden.jsonl."
+
+# ─────────────────────────────── staging
+
+[[rule]]
+id = "ai.eval-dataset"
+stage = "staging"
+title = "Golden eval dataset (inputs + expected properties)"
+why = "Without evals every prompt/model change is a guess."
+any = ["evals/*.jsonl", "evals/*.csv", "evals/datasets/*", "evals/**/*.jsonl"]
+fix = "Start with 20–50 real cases in evals/golden.jsonl; grow it from every bug."
+
+[[rule]]
+id = "ai.eval-runner"
+stage = "staging"
+title = "Eval runner with a pass threshold"
+why = "Turns eval results into a pass/fail gate."
+any = ["evals/*.py", "evals/**/*.py", "promptfooconfig.y*ml"]
+fix = "Copy skeleton/evals/run_evals.py; set EVAL_PASS_THRESHOLD."
+
+[[rule]]
+id = "ai.evals-in-ci"
+stage = "staging"
+title = "Evals run in CI on prompt / model / code changes"
+why = "Regressions in answer quality are caught before merge, like failing tests."
+contains = { glob = ".github/workflows/*.y*ml", pattern = "eval" }
+fix = "Copy skeleton/.github/workflows/evals.yml."
+
+[[rule]]
+id = "ai.guardrails"
+stage = "staging"
+title = "Input/output guardrails (length limits, validation, PII redaction)"
+why = "Bad or hostile input shouldn't reach the model unchecked; output shouldn't leak data."
+any = ["src/**/guardrails.py", "src/**/guardrails/*.py", "**/safety.py"]
+fix = "Copy skeleton/src/<pkg>/guardrails.py."
+
+[[rule]]
+id = "ai.injection-tests"
+stage = "staging"
+title = "Prompt-injection tests"
+why = "Retrieved documents and user input can carry instructions; test that they don't take over."
+any = ["tests/**/*injection*.py", "evals/*injection*", "evals/**/*adversarial*"]
+fix = "Copy skeleton/tests/test_prompt_injection.py and add cases from your domain."
+
+[[rule]]
+id = "ai.cost-tracking"
+stage = "staging"
+severity = "should"
+title = "Token usage and cost recorded per request"
+why = "LLM cost grows silently; you need per-feature numbers to optimise."
+contains = { glob = "**/*.py", pattern = "usage\\.(input|output)_tokens|cost_usd|prompt_tokens" }
+fix = "Record usage in the LLM wrapper (see skeleton llm.py)."
+
+[[rule]]
+id = "ai.tracing"
+stage = "staging"
+severity = "should"
+title = "Tracing / structured logs (prompt version, model, latency, tokens)"
+why = "Debug a bad answer by seeing exactly what was sent and returned."
+contains = { glob = "**/*.py", pattern = "opentelemetry|langfuse|langsmith|log_llm_call|latency_ms" }
+fix = "Use skeleton observability.py, or OpenTelemetry / Langfuse."
+
+# ─────────────────────────────── prod
+
+[[rule]]
+id = "ai.cd"
+stage = "prod"
+title = "Continuous deployment (build image → deploy)"
+why = "Prod changes only through reviewed, repeatable automation."
+any = [".github/workflows/deploy*.y*ml", "cloudbuild*.yaml", "buildspec.yml"]
+fix = "Scaffold with --cloud gcp|aws to get .github/workflows/deploy.yml."
+
+[[rule]]
+id = "ai.fallback"
+stage = "prod"
+title = "Fallback model / degraded mode when the primary fails or refuses"
+why = "Provider outages, rate limits and refusals shouldn't become user-facing errors."
+contains = { glob = "**/*.py", pattern = "fallback" }
+fix = "Server-side fallbacks or LLM_FALLBACK_MODEL in the wrapper (see skeleton llm.py)."
+
+[[rule]]
+id = "ai.budget"
+stage = "prod"
+severity = "should"
+title = "Spend limits (per request / per day) and rate limiting"
+why = "A loop or abusive user can burn the monthly budget in hours."
+contains = { glob = "**/*.py", pattern = "budget|MAX_COST|max_cost|rate_limit" }
+fix = "Enforce MAX_COST_USD_PER_DAY in the wrapper and set a billing alert."
+
+[[rule]]
+id = "ai.model-card"
+stage = "prod"
+title = "Model / system card: intended use, limits, data handling, usage policy"
+why = "Users and reviewers know what it should and shouldn't be used for."
+any = ["docs/model-card.md", "MODEL_CARD.md", "docs/system-card.md", "docs/usage-policy.md"]
+fix = "Fill skeleton docs/model-card.md."
+
+[[rule]]
+id = "ai.monitoring"
+stage = "prod"
+manual = true
+title = "Dashboards + alerts on latency, error/refusal rate, cost and quality"
+why = "Quality drifts when inputs change or the provider updates; you need to see it."
+fix = "Alert on p95 latency, error rate and daily cost; sample production traces into the eval set weekly."
+
+[[rule]]
+id = "ai.data-retention"
+stage = "prod"
+severity = "should"
+manual = true
+title = "Logged prompts/responses: PII redacted, retention period set"
+why = "LLM logs are full of user data."
+fix = "Redact before logging; set log bucket retention; document it in the model card."
+
+[[rule]]
+id = "ai.feedback-loop"
+stage = "prod"
+severity = "should"
+manual = true
+title = "User feedback captured and fed back into evals"
+why = "Real failures are the best eval cases."
+fix = "Thumbs up/down or flags stored with the trace id; review weekly."

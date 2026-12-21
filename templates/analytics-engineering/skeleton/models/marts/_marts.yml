@@ -1,0 +1,30 @@
+version: 2
+
+models:
+  - name: fct_orders
+    description: One row per order with amount and status. Grain = order_id.
+    columns:
+      - name: order_id
+        description: Primary key.
+        data_tests: [unique, not_null]
+      - name: customer_id
+        description: Foreign key to dim_customers.
+        data_tests:
+          - not_null
+          - relationships:
+              arguments:
+                to: ref('dim_customers')
+                field: customer_id
+      - name: order_amount
+        description: Order value in the shop currency.
+
+  - name: dim_customers
+    description: One row per customer with lifetime order metrics.
+    columns:
+      - name: customer_id
+        description: Primary key.
+        data_tests: [unique, not_null]
+      - name: lifetime_orders
+        description: Count of orders ever placed.
+      - name: lifetime_value
+        description: Sum of order_amount across all orders.

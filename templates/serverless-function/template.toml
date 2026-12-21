@@ -1,0 +1,150 @@
+[template]
+name = "Serverless function (event-driven)"
+summary = "Cloud Run functions (Pub/Sub, Scheduler, GCS) or AWS Lambda (EventBridge, S3): thin handler, tested logic, DLQ, IaC."
+
+[template.detect]
+files = ["functions/**", "lambda_functions/**", "template.yaml", "serverless.yml", "samconfig.toml"]
+contains = [
+  { glob = "**/*.py", pattern = "functions_framework|def lambda_handler|def handler\\(event|@functions_framework\\.(cloud_event|http)", weight = 8 },
+]
+
+# ─────────────────────────────── dev
+
+[[rule]]
+id = "fn.handler"
+stage = "dev"
+title = "One folder per function with a thin entry-point (main.py / handler)"
+why = "Each function deploys independently; the handler only parses the event and calls your code."
+any = ["functions/*/main.py", "functions/**/*.py", "lambda_functions/**/*.py", "main.py"]
+fix = "functions/<name>/main.py that calls src/<pkg>/core.py — see skeleton."
+
+[[rule]]
+id = "fn.logic-in-package"
+stage = "dev"
+severity = "should"
+title = "Business logic lives in a package, not in the handler"
+why = "Plain functions are testable without the cloud runtime, and shareable between functions."
+any = ["src/**/*.py"]
+fix = "Move logic into src/<pkg>/core.py; parse events in src/<pkg>/events.py."
+
+[[rule]]
+id = "fn.config"
+stage = "dev"
+title = "Config from environment variables (no hard-coded buckets, tables, topics)"
+why = "The same artefact deploys to staging and prod."
+any = ["src/**/config.py", "**/settings.py", "configurations.py", "**/configuration.py"]
+contains = { glob = "**/*.py", pattern = "os\\.environ|os\\.getenv" }
+fix = "src/<pkg>/config.py reading env vars."
+
+[[rule]]
+id = "fn.event-fixtures"
+stage = "dev"
+title = "Sample event payloads checked in"
+why = "You can invoke and test the function locally with the exact shape the trigger sends."
+any = ["tests/events/*.json", "events/*.json", "tests/fixtures/*.json"]
+fix = "Save trigger payloads (Pub/Sub, GCS, EventBridge, S3) in tests/events/ — see skeleton."
+
+[[rule]]
+id = "fn.local-invoke"
+stage = "dev"
+severity = "should"
+title = "Can be invoked locally (functions-framework / SAM / Lambda container / script)"
+why = "Fast feedback without deploying; reproduces bugs from real payloads."
+contains = { glob = "**/{Makefile,README.md,*.py,*.sh}", pattern = "functions-framework|sam local|invoke_local|lambda/python|aws-lambda-rie|localhost:9000" }
+fix = "make invoke EVENT=tests/events/pubsub.json (skeleton) or make serve (functions-framework)."
+
+# ─────────────────────────────── staging
+
+[[rule]]
+id = "fn.handler-tests"
+stage = "staging"
+title = "Tests drive the handler / parser with the sample events"
+why = "Catches payload-shape mistakes (base64, nested keys) that only show up in the cloud otherwise."
+contains = { glob = "tests/**/*.py", pattern = "events/|\\.json|handler\\(|lambda_handler\\(|parse_" }
+fix = "tests/test_events.py + tests/test_handler.py using tests/events/*.json — see skeleton/overlays."
+
+[[rule]]
+id = "fn.idempotent"
+stage = "staging"
+title = "Idempotent processing (at-least-once delivery means duplicates)"
+why = "Pub/Sub, EventBridge and S3 all redeliver; retries must not double-write."
+contains = { glob = "src/**/*.py", pattern = "idempot|dedup|already_processed|event_id|message_id" }
+fix = "Key work by event id (see core.py's ProcessedStore) and write with MERGE/overwrite."
+
+[[rule]]
+id = "fn.package"
+stage = "staging"
+severity = "should"
+title = "Reproducible build artefact (zip/requirements export or container image)"
+why = "What's deployed is exactly what was tested — no `pip install` drift at deploy time."
+any = ["Dockerfile", "**/requirements.txt", "template.yaml"]
+contains = { glob = "Makefile", pattern = "package|uv export|zip" }
+fix = "make package (uv export → build/) or the Lambda Dockerfile in the aws overlay."
+
+# ─────────────────────────────── prod
+
+[[rule]]
+id = "fn.iac"
+stage = "prod"
+title = "Function, trigger, IAM and topics defined as code"
+why = "Triggers and permissions configured by hand are unrecoverable and unreviewed."
+any = ["**/*.tf", "template.yaml", "serverless.yml", "cdk.json"]
+fix = "Scaffold with --cloud gcp|aws to get terraform/."
+
+[[rule]]
+id = "fn.cd"
+stage = "prod"
+title = "Continuous deployment pipeline"
+why = "No more `gcloud functions deploy` from a laptop."
+any = [".github/workflows/deploy*.{yml,yaml}", "cloudbuild*.yaml", "buildspec.yml"]
+fix = "Scaffold with --cloud gcp|aws to get .github/workflows/deploy.yml."
+
+[[rule]]
+id = "fn.dlq"
+stage = "prod"
+title = "Dead-letter queue for events that keep failing"
+why = "Poison messages are parked for inspection instead of retried forever or silently dropped."
+contains = { glob = "**/*.{tf,yaml,yml}", pattern = "dead_letter_policy|dead_letter_config|on_failure|DeadLetter|redrive_policy" }
+fix = "Pub/Sub subscription dead_letter_policy (GCP) / async on_failure destination → SQS (AWS) — see overlay."
+
+[[rule]]
+id = "fn.retries"
+stage = "prod"
+severity = "should"
+title = "Retry policy set explicitly"
+why = "Transient failures recover on their own; permanent ones go to the DLQ after N attempts."
+contains = { glob = "**/*.{tf,yaml,yml}", pattern = "retry_policy|maximum_retry_attempts|max_delivery_attempts|RETRY_POLICY_RETRY" }
+fix = "See overlay terraform."
+
+[[rule]]
+id = "fn.limits"
+stage = "prod"
+title = "Timeout, memory and max instances/concurrency set deliberately"
+why = "Defaults either kill long jobs or let a burst exhaust DB connections and budget."
+contains = { glob = "**/*.{tf,yaml,yml}", pattern = "timeout_seconds|available_memory|memory_size|MemorySize|max_instance_count|reserved_concurrent_executions" }
+fix = "Set in terraform (see overlay)."
+
+[[rule]]
+id = "fn.alerting"
+stage = "prod"
+title = "Alerting on errors and DLQ depth"
+why = "A function failing in the background is invisible until data is missing."
+contains = { glob = "**/*.tf", pattern = "google_monitoring_alert_policy|aws_cloudwatch_metric_alarm" }
+fix = "Alert on execution errors and on DLQ message count — see overlay terraform."
+
+[[rule]]
+id = "fn.least-privilege"
+stage = "prod"
+manual = true
+title = "Dedicated least-privilege service account / execution role per function"
+why = "The default compute SA has Editor on the whole project."
+fix = "One SA/role per function, scoped to its topic/bucket/dataset; no default SA."
+
+[[rule]]
+id = "fn.private-invoke"
+stage = "prod"
+severity = "should"
+manual = true
+title = "Not publicly invokable unless it must be"
+why = "HTTP functions default-open to the internet get abused."
+fix = "Require OIDC (Pub/Sub push, Scheduler) / IAM auth; no allUsers invoker."

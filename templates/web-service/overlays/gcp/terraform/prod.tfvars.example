@@ -1,0 +1,5 @@
+project_id    = "my-project"
+env           = "prod"
+image         = "europe-west2-docker.pkg.dev/my-project/apps/{{project_slug}}:latest"
+min_instances = 1
+max_instances = 10

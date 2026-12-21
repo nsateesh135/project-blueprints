@@ -1,0 +1,5 @@
+{
+  "baseline_majority_class": {"accuracy": 0.5, "roc_auc": 0.5},
+  "current_prod": null,
+  "note": "Update current_prod when a model is promoted. New models must beat it."
+}

@@ -1,0 +1,221 @@
+# Rules every project gets, whatever its template.
+# A template can replace a rule by reusing its id, or drop it with `disable = ["base.x"]`.
+#
+# Rule fields
+#   id, stage (dev|staging|prod), title, why, fix, severity (must|should)
+#   any      = [globs]   pass if any glob matches a project file
+#   all      = [globs]   pass if every glob matches
+#   none     = [globs]   pass if no glob matches   (anti-patterns)
+#   contains = { glob = "...", pattern = "regex" }  some matching file contains the regex
+#              (with `any` too: passes if EITHER the any-glob matches OR the contains check passes)
+#   when     = [globs]   rule only applies when one of these matches
+#   manual   = true      can't be checked from files; shown as a reminder
+
+[template]
+name = "Base (applies to every project)"
+summary = "Repo hygiene, docs, testing, CI and release basics."
+
+# ─────────────────────────────── dev: anyone can clone and run it
+
+[[rule]]
+id = "base.readme"
+stage = "dev"
+title = "README with overview, setup and usage"
+why = "First thing a reviewer, recruiter or future-you reads."
+any = ["README.md"]
+fix = "Copy templates/_base/skeleton/README.md and fill in each section."
+
+[[rule]]
+id = "base.readme-sections"
+stage = "dev"
+severity = "should"
+title = "README explains how to run it locally"
+why = "A README without setup steps doesn't let anyone else reproduce the project."
+contains = { glob = "README.md", pattern = "^#+ .*(getting started|setup|installation|quick ?start|how to run)" }
+when = ["README.md"]
+fix = "Add a '## Getting started' section with exact commands."
+
+[[rule]]
+id = "base.gitignore"
+stage = "dev"
+title = ".gitignore present"
+why = "Keeps caches, virtualenvs, data and secrets out of git."
+any = [".gitignore"]
+fix = "Copy templates/_base/skeleton/.gitignore."
+
+[[rule]]
+id = "base.no-artifacts"
+stage = "dev"
+title = "No build artefacts or OS junk committed"
+why = "__pycache__, .pyc, .DS_Store, local DBs and notebook checkpoints bloat the repo and leak local state."
+none = ["**/__pycache__/*", "**/*.pyc", "**/.DS_Store", "**/.ipynb_checkpoints/*", "**/*.db", "**/*.sqlite", "**/*.sqlite3"]
+fix = "git rm -r --cached <paths>, then make sure .gitignore covers them."
+
+[[rule]]
+id = "base.no-secrets"
+stage = "dev"
+title = "No secrets or credentials committed"
+why = "Committed keys are compromised keys, even after deletion (git history)."
+none = ["**/.env", "**/*.pem", "**/*.key", "**/*service-account*.json", "**/*credentials*.json", "**/*.tfvars", "**/id_rsa*"]
+fix = "Remove from git, rotate the credential, keep only .env.example with placeholder values."
+
+[[rule]]
+id = "base.env-example"
+stage = "dev"
+severity = "should"
+title = ".env.example documents required configuration"
+why = "Lets someone else know which variables to set without seeing your values."
+any = [".env.example", ".env.sample", ".env.template"]
+fix = "List every env var the code reads, with a placeholder and a comment."
+
+[[rule]]
+id = "base.deps"
+stage = "dev"
+title = "Dependencies declared"
+why = "Without a manifest nobody can install the project."
+any = ["pyproject.toml", "requirements*.txt", "Pipfile", "package.json", "environment.yml", "dbt_project.yml"]
+fix = "Use pyproject.toml with uv (`uv init`, `uv add <pkg>`)."
+
+[[rule]]
+id = "base.lint-config"
+stage = "dev"
+severity = "should"
+title = "Linter / formatter configured"
+why = "Consistent style; catches bugs before review."
+any = ["ruff.toml", ".ruff.toml", ".pre-commit-config.yaml", ".sqlfluff", ".flake8", ".eslintrc*", "biome.json"]
+contains = { glob = "pyproject.toml", pattern = "\\[tool\\.(ruff|black|flake8)" }
+fix = "Add [tool.ruff] to pyproject.toml and the pre-commit config from the base skeleton."
+
+[[rule]]
+id = "base.agent-context"
+stage = "dev"
+severity = "should"
+title = "Agent context file (CLAUDE.md / AGENTS.md)"
+why = "Tells coding agents how to build, test and what not to touch — fewer wrong guesses."
+any = ["CLAUDE.md", "AGENTS.md", ".claude/CLAUDE.md"]
+fix = "Copy templates/_base/skeleton/CLAUDE.md."
+
+# ─────────────────────────────── staging: changes are checked automatically
+
+[[rule]]
+id = "base.tests"
+stage = "staging"
+title = "Automated tests exist"
+why = "CI is meaningless without tests to run."
+any = ["tests/**/test_*.py", "**/test_*.py", "**/*_test.py", "tests/**/*.sql", "**/*.test.ts", "**/*.spec.ts"]
+fix = "Start with a smoke test (tests/test_smoke.py) and grow from bugs you fix."
+
+[[rule]]
+id = "base.lockfile"
+stage = "staging"
+severity = "should"
+title = "Dependencies locked"
+why = "Same versions in CI and prod as on your laptop."
+any = ["uv.lock", "poetry.lock", "requirements*.lock", "requirements*.txt", "package-lock.json", "pnpm-lock.yaml"]
+fix = "uv lock (and commit uv.lock)."
+
+[[rule]]
+id = "base.ci"
+stage = "staging"
+title = "CI runs lint and tests on every PR"
+why = "Stops broken code reaching main."
+any = [".github/workflows/*.yml", ".github/workflows/*.yaml", ".gitlab-ci.yml", "cloudbuild*.yaml", "azure-pipelines.yml"]
+fix = "Copy templates/_base/skeleton/.github/workflows/ci.yml."
+
+[[rule]]
+id = "base.pre-commit"
+stage = "staging"
+severity = "should"
+title = "pre-commit hooks (lint, format, secret scan)"
+why = "Catches problems before they're committed, not after CI fails."
+any = [".pre-commit-config.yaml"]
+fix = "Copy the base .pre-commit-config.yaml, run `pre-commit install`."
+
+[[rule]]
+id = "base.architecture-doc"
+stage = "staging"
+severity = "should"
+title = "Architecture documented (diagram + data/control flow)"
+why = "Explains why the pieces exist; essential for reviewers and on-call."
+any = ["docs/architecture.md", "docs/architecture/*", "ARCHITECTURE.md", "**/architecture*.png", "**/architecture*.svg", "**/*.drawio*"]
+fix = "Fill docs/architecture.md (Mermaid diagram is fine)."
+
+[[rule]]
+id = "base.pr-template"
+stage = "staging"
+severity = "should"
+title = "Pull request template"
+why = "Every change states what, why and how it was tested."
+any = [".github/pull_request_template.md", ".github/PULL_REQUEST_TEMPLATE.md", ".github/PULL_REQUEST_TEMPLATE/*"]
+fix = "Copy templates/_base/skeleton/.github/pull_request_template.md."
+
+[[rule]]
+id = "base.dependabot"
+stage = "staging"
+severity = "should"
+title = "Automated dependency updates"
+why = "Security patches arrive as PRs instead of being forgotten."
+any = [".github/dependabot.yml", "renovate.json", ".github/renovate.json"]
+fix = "Copy templates/_base/skeleton/.github/dependabot.yml."
+
+[[rule]]
+id = "base.adr"
+stage = "staging"
+severity = "should"
+title = "Architecture decisions recorded (ADRs)"
+why = "Captures why a tool/approach was chosen, so it isn't re-argued later."
+any = ["docs/decisions/*.md", "docs/adr/*.md", "adr/*.md"]
+fix = "One short markdown file per decision in docs/decisions/."
+
+# ─────────────────────────────── prod: someone can operate it at 3am
+
+[[rule]]
+id = "base.runbook"
+stage = "prod"
+title = "Runbook: deploy, rollback, common failures"
+why = "Operating it should not depend on remembering it."
+any = ["docs/runbook.md", "RUNBOOK.md", "docs/operations*.md"]
+fix = "Fill docs/runbook.md from the base skeleton."
+
+[[rule]]
+id = "base.codeowners"
+stage = "prod"
+severity = "should"
+title = "CODEOWNERS"
+why = "Required reviewers for critical paths."
+any = [".github/CODEOWNERS", "CODEOWNERS", "docs/CODEOWNERS"]
+fix = "Copy templates/_base/skeleton/.github/CODEOWNERS."
+
+[[rule]]
+id = "base.license"
+stage = "prod"
+severity = "should"
+title = "LICENSE (public repos)"
+why = "Without one, nobody may legally reuse public code."
+any = ["LICENSE", "LICENSE.md", "LICENSE.txt"]
+fix = "Add MIT/Apache-2.0, or waive in .blueprint.toml for private repos."
+
+[[rule]]
+id = "base.changelog"
+stage = "prod"
+severity = "should"
+title = "Versioning / CHANGELOG"
+why = "Know what's deployed and what changed between releases."
+any = ["CHANGELOG.md", "CHANGES.md", ".github/release.yml", "release-please-config.json"]
+fix = "Keep CHANGELOG.md (Keep a Changelog format) and tag releases."
+
+[[rule]]
+id = "base.branch-protection"
+stage = "prod"
+manual = true
+title = "main is protected (PR + passing CI required)"
+why = "Prevents direct pushes of untested code to what gets deployed."
+fix = "GitHub → Settings → Rules: require PR review and status checks on main."
+
+[[rule]]
+id = "base.secret-store"
+stage = "prod"
+manual = true
+title = "Prod secrets come from a secret manager, not .env files"
+why = ".env files on servers get copied, logged and leaked."
+fix = "GCP Secret Manager / AWS Secrets Manager, injected at runtime via the deploy config."

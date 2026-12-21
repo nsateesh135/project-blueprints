@@ -1,0 +1,7 @@
+{
+  "bucket": "my-landing-bucket",
+  "name": "incoming/2024-01-01/file.csv",
+  "contentType": "text/csv",
+  "size": "1024",
+  "timeCreated": "2024-01-01T06:00:00Z"
+}

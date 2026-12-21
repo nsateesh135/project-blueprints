@@ -1,0 +1,175 @@
+[template]
+name = "Data Engineering pipeline"
+summary = "Batch/stream ETL-ELT: extract → transform → load, containerised, orchestrated, infra as code."
+
+# How `bp.py detect` recognises an existing project: 2 pts per matching file glob, `weight` (default 3) per content match
+[template.detect]
+files = ["dags/**", "pipelines/**", "terraform/**", "**/*.tf", "docker-compose.y*ml"]
+contains = [
+  { glob = "**/*.py", pattern = "from airflow|import dagster|from prefect|google\\.cloud import (bigquery|storage)|pyspark|apache_beam" },
+  { glob = "**/*.py", pattern = "import (boto3|paramiko|spotipy|pysftp)|requests\\.(get|post)\\(", weight = 2 },
+  { glob = "**/*.py", pattern = "put_object|load_table_from_|to_gbq|insert_rows|to_parquet|to_sql\\(|upload_file", weight = 3 },
+]
+
+# ─────────────────────────────── dev
+
+[[rule]]
+id = "de.docker"
+stage = "dev"
+title = "Runs in a container locally (Dockerfile)"
+why = "Same runtime on your laptop, CI and the cloud; no 'works on my machine'."
+any = ["Dockerfile", "**/Dockerfile", "docker/*.Dockerfile"]
+fix = "Copy templates/data-engineering/skeleton/Dockerfile + .dockerignore."
+
+[[rule]]
+id = "de.dockerignore"
+stage = "dev"
+severity = "should"
+title = ".dockerignore next to the Dockerfile"
+why = "Keeps .env, .git and data out of the image (smaller, no leaked secrets)."
+when = ["Dockerfile", "**/Dockerfile"]
+any = [".dockerignore", "**/.dockerignore"]
+fix = "Copy templates/data-engineering/skeleton/.dockerignore."
+
+[[rule]]
+id = "de.compose"
+stage = "dev"
+severity = "should"
+title = "docker-compose for local dependencies"
+why = "Spins up Postgres/emulators/Airflow locally so you can test without touching the cloud."
+any = ["docker-compose.yml", "docker-compose.yaml", "compose.yml", "compose.yaml"]
+fix = "Copy templates/data-engineering/skeleton/docker-compose.yml."
+
+[[rule]]
+id = "de.package-layout"
+stage = "dev"
+severity = "should"
+title = "Pipeline code is a package, split extract / transform / load"
+why = "Pure transform functions can be unit-tested without cloud access."
+any = ["src/**/*.py", "pipelines/**/*.py", "etl/**/*.py"]
+fix = "Move logic into src/<pkg>/{extract,transform,load}.py; keep notebooks for exploration only."
+
+[[rule]]
+id = "de.config"
+stage = "dev"
+title = "Config separated from code (no hard-coded project IDs, buckets, tables)"
+why = "Same code runs in dev / staging / prod by changing env vars only."
+any = ["src/**/config.py", "**/settings.py", "config/*", "configurations.py", "**/configuration.py"]
+fix = "Use src/<pkg>/config.py reading env vars (see skeleton)."
+
+[[rule]]
+id = "de.sample-data"
+stage = "dev"
+severity = "should"
+title = "Small sample / fixture data for local runs and tests"
+why = "Develop and test without hitting production data."
+any = ["data/sample/*", "tests/fixtures/*", "tests/data/*", "seeds/*"]
+fix = "Put a few anonymised rows in tests/fixtures/."
+
+# ─────────────────────────────── staging
+
+[[rule]]
+id = "de.transform-tests"
+stage = "staging"
+title = "Unit tests for transformation logic"
+why = "Transform bugs silently corrupt data downstream."
+any = ["tests/**/test_transform*.py", "tests/**/test_*transform*.py", "tests/unit/*.py"]
+fix = "Test transform functions with fixture inputs and expected outputs."
+
+[[rule]]
+id = "de.data-quality"
+stage = "staging"
+title = "Data quality checks (nulls, uniqueness, freshness, row counts)"
+why = "Catch bad source data before it lands in reporting tables."
+any = ["**/expectations/**", "soda/**", "**/checks/*.yml", "tests/data_quality/*", "**/quality/*.py"]
+contains = { glob = "**/*.py", pattern = "pandera|great_expectations|soda|def check_|def validate_" }
+fix = "Add src/<pkg>/quality.py (skeleton) or Great Expectations/Soda checks; fail the run on violations."
+
+[[rule]]
+id = "de.schemas"
+stage = "staging"
+severity = "should"
+title = "Explicit schemas / data contracts for sources and outputs"
+why = "Schema drift becomes a loud failure instead of a silent null column."
+any = ["schemas/*", "**/*.avsc", "**/schema*.json", "**/contracts/*"]
+contains = { glob = "**/*.py", pattern = "pydantic|pa\\.DataFrameModel|bigquery\\.SchemaField" }
+fix = "Define schemas in schemas/*.json (see skeleton) and validate on read."
+
+[[rule]]
+id = "de.iac-started"
+stage = "staging"
+severity = "should"
+title = "Infrastructure as code (Terraform)"
+why = "Buckets, datasets and IAM are reproducible and reviewed, not click-ops."
+any = ["terraform/*.tf", "infra/**/*.tf", "**/*.tf", "cdk.json", "Pulumi.yaml"]
+fix = "Scaffold with --cloud gcp|aws to get terraform/."
+
+[[rule]]
+id = "de.idempotent"
+stage = "staging"
+manual = true
+title = "Every run is idempotent (safe to re-run for the same date)"
+why = "Retries and backfills must not duplicate rows."
+fix = "Write by partition with overwrite/MERGE, never blind INSERT/append."
+
+# ─────────────────────────────── prod
+
+[[rule]]
+id = "de.orchestration"
+stage = "prod"
+title = "Scheduled by an orchestrator (with retries), not cron on a laptop"
+why = "Dependencies, retries, backfills and visibility of every run."
+any = ["dags/*.py", "dags/**/*.py", "**/definitions.py", "**/flows/*.py", "workflows/*.y*ml", "**/*state_machine*.json"]
+contains = { glob = "**/*.tf", pattern = "google_cloud_scheduler_job|google_workflows_workflow|aws_sfn_state_machine|aws_scheduler_schedule|aws_cloudwatch_event_rule" }
+fix = "Airflow/Composer DAG (dags/), or Cloud Scheduler/Workflows / EventBridge+Step Functions in Terraform."
+
+[[rule]]
+id = "de.cd"
+stage = "prod"
+title = "Continuous deployment pipeline (build image → deploy)"
+why = "Prod changes only via reviewed, repeatable automation."
+any = [".github/workflows/deploy*.y*ml", ".github/workflows/cd*.y*ml", "cloudbuild*.yaml", "buildspec.yml"]
+fix = "Scaffold with --cloud gcp|aws to get .github/workflows/deploy.yml."
+
+[[rule]]
+id = "de.iac"
+stage = "prod"
+title = "Infrastructure as code with remote state"
+why = "Prod infra must be reproducible and recoverable."
+contains = { glob = "**/*.tf", pattern = "backend \"(gcs|s3)\"" }
+fix = "Configure a gcs/s3 backend in terraform/main.tf."
+
+[[rule]]
+id = "de.alerting"
+stage = "prod"
+title = "Failure alerting & monitoring"
+why = "You hear about a failed load before the business does."
+any = ["monitoring/*", "alerts/*"]
+contains = { glob = "**/*.{tf,py,yml,yaml}", pattern = "alert_policy|notification_channel|cloudwatch_metric_alarm|on_failure_callback|sla_miss_callback|email_on_failure" }
+fix = "Alert policy in Terraform or on_failure_callback in the DAG."
+
+[[rule]]
+id = "de.backfill-doc"
+stage = "prod"
+severity = "should"
+title = "Backfill / replay procedure documented"
+why = "Recovering a missed week shouldn't need archaeology."
+contains = { glob = "docs/runbook.md", pattern = "backfill|replay|re-run" }
+fix = "Fill the Backfill section of docs/runbook.md."
+
+[[rule]]
+id = "de.service-account"
+stage = "prod"
+manual = true
+title = "Runs as a dedicated least-privilege service account / IAM role"
+why = "A leaked pipeline key shouldn't own the whole project."
+fix = "One SA/role per pipeline; grant dataset/bucket-level roles only."
+
+[[rule]]
+id = "de.cost"
+stage = "prod"
+severity = "should"
+manual = true
+title = "Cost controls: partitioned/clustered tables, budget alert"
+why = "Full-table scans on a schedule get expensive quietly."
+fix = "Partition by load date, cluster on filter columns, set a billing budget alert."

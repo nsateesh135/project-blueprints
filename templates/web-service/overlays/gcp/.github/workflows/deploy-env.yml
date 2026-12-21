@@ -1,0 +1,41 @@
+name: deploy-env
+on:
+  workflow_call:
+    inputs:
+      env: { type: string, required: true }
+
+permissions:
+  contents: read
+  id-token: write
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    # "prod" environment: add required reviewers in GitHub → Settings → Environments (the manual approval)
+    environment: ${{ inputs.env }}
+    env:
+      REGION: europe-west2
+      SERVICE: {{project_slug}}-${{ inputs.env }}
+      IMAGE: europe-west2-docker.pkg.dev/${{ vars.GCP_PROJECT }}/apps/{{project_slug}}:${{ github.sha }}
+    steps:
+      - uses: google-github-actions/auth@v2
+        with:
+          workload_identity_provider: ${{ vars.GCP_WIF_PROVIDER }}
+          service_account: ${{ vars.GCP_DEPLOY_SA }}
+      - uses: google-github-actions/setup-gcloud@v2
+
+      - name: Migrate (alembic upgrade head as a Cloud Run job)
+        run: |
+          gcloud run jobs deploy $SERVICE-migrate --region $REGION --image $IMAGE \
+            --service-account {{project_slug}}-${{ inputs.env }}@${{ vars.GCP_PROJECT }}.iam.gserviceaccount.com \
+            --set-secrets DATABASE_URL=$SERVICE-database-url:latest \
+            --command uv --args run,--no-sync,alembic,upgrade,head
+          gcloud run jobs execute $SERVICE-migrate --region $REGION --wait
+
+      - name: Deploy
+        run: gcloud run deploy $SERVICE --region $REGION --image $IMAGE --quiet
+
+      - name: Smoke test
+        run: |
+          URL=$(gcloud run services describe $SERVICE --region $REGION --format 'value(status.url)')
+          curl --fail --retry 5 --retry-delay 3 "$URL/health"

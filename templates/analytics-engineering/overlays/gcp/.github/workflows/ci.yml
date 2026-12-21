@@ -1,0 +1,54 @@
+name: ci
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+jobs:
+  lint:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+      - run: uv sync
+      - run: uv run ruff check .
+      - run: uv run pytest            # project-structure checks (naming, docs, no hard-coded tables)
+      - run: uv run sqlfluff lint models
+
+  dbt-slim-ci:
+    # Builds only models changed in this PR (+ children), deferring unchanged parents to prod.
+    if: github.event_name == 'pull_request'
+    needs: lint
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+      actions: read
+    env:
+      DBT_PROFILES_DIR: profiles
+      DBT_TARGET: ci
+      DBT_CI_SCHEMA: dbt_ci_pr_${{ github.event.number }}
+      DBT_GCP_PROJECT: ${{ vars.GCP_PROJECT }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+      - uses: google-github-actions/auth@v2   # Workload Identity Federation — no JSON keys
+        with:
+          workload_identity_provider: ${{ vars.GCP_WIF_PROVIDER }}
+          service_account: ${{ vars.GCP_DBT_SA }}
+      - run: uv sync && uv run dbt deps
+      - name: Download latest prod manifest (enables state:modified + defer)
+        uses: dawidd6/action-download-artifact@v6
+        continue-on-error: true   # first run has no prod manifest → full build
+        with:
+          workflow: dbt-prod.yml
+          name: prod-manifest
+          path: prod-state
+      - name: dbt build (slim)
+        run: |
+          if [ -f prod-state/manifest.json ]; then
+            uv run dbt build --select state:modified+ --defer --state prod-state
+          else
+            uv run dbt build
+          fi
+      # Drop the dbt_ci_pr_<n> schema when the PR closes (scheduled cleanup or a separate workflow).

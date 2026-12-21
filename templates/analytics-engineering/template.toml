@@ -1,0 +1,222 @@
+[template]
+name = "Analytics Engineering (dbt)"
+summary = "dbt project: sources → staging → intermediate → marts, tested, documented, slim CI, scheduled prod runs."
+
+[template.detect]
+files = ["dbt_project.yml", "**/dbt_project.yml", "models/**/*.sql", "packages.yml", "**/models/staging/*"]
+contains = [
+  { glob = "**/*.sql", pattern = '\{\{\s*(ref|source)\(' },
+]
+
+# ─────────────────────────────── dev
+
+[[rule]]
+id = "ae.dbt-project"
+stage = "dev"
+title = "dbt project at the repo root (dbt_project.yml)"
+why = "One obvious entry point; CI and tooling assume it."
+any = ["dbt_project.yml", "*/dbt_project.yml"]
+fix = "Copy templates/analytics-engineering/skeleton/dbt_project.yml."
+
+[[rule]]
+id = "ae.layers"
+stage = "dev"
+title = "Layered models: staging → (intermediate) → marts"
+why = "Staging cleans each source once; marts serve consumers. Keeps logic in one place."
+all = ["models/staging/*.sql", "models/marts/*.sql"]
+fix = "models/staging/stg_<source>__<table>.sql, models/marts/fct_*/dim_*.sql (see skeleton)."
+
+[[rule]]
+id = "ae.sources"
+stage = "dev"
+title = "Raw tables declared as sources"
+why = "source() gives lineage, freshness checks and one place to change a raw table name."
+contains = { glob = "models/**/*.yml", pattern = '^sources:' }
+fix = "Declare raw tables in models/staging/_sources.yml."
+
+[[rule]]
+id = "ae.no-hardcoded-relations"
+stage = "dev"
+manual = true
+title = "Models use ref()/source(), never hard-coded project.dataset.table"
+why = "Hard-coded names break dev/CI isolation and lineage."
+fix = "tests/test_smoke.py fails on hard-coded relations; run `make test`."
+
+[[rule]]
+id = "ae.profiles-env"
+stage = "dev"
+title = "profiles.yml reads credentials/targets from env vars"
+why = "The committed profile works for everyone and holds no secrets."
+when = ["**/profiles.yml"]
+contains = { glob = "**/profiles.yml", pattern = 'env_var\(' }
+fix = "Use \"{{ env_var('DBT_...') }}\" for project, dataset, account and keys."
+
+[[rule]]
+id = "ae.no-target"
+stage = "dev"
+title = "dbt build output not committed (target/, dbt_packages/, logs/)"
+why = "Compiled SQL and run results are machine-local and noisy."
+none = ["target/*", "dbt_packages/*", "logs/*"]
+fix = "git rm -r --cached target dbt_packages logs; base .gitignore covers them."
+
+[[rule]]
+id = "ae.schema-isolation"
+stage = "dev"
+severity = "should"
+title = "Dev/CI write to their own schemas (generate_schema_name)"
+why = "Your experiments never overwrite prod tables."
+any = ["macros/generate_schema_name.sql", "macros/**/generate_schema_name.sql"]
+fix = "Copy skeleton/macros/generate_schema_name.sql."
+
+[[rule]]
+id = "ae.pinned-dbt"
+stage = "dev"
+severity = "should"
+title = "dbt version pinned"
+why = "dbt minor versions change parsing and deprecations."
+contains = { glob = "{dbt_project.yml,pyproject.toml,requirements*.txt}", pattern = 'require-dbt-version|dbt-(core|bigquery|snowflake|postgres|redshift|databricks)\s*[<>=~]' }
+fix = "require-dbt-version in dbt_project.yml + pinned adapter in pyproject.toml."
+
+[[rule]]
+id = "ae.packages"
+stage = "dev"
+severity = "should"
+title = "dbt packages declared (dbt_utils etc.)"
+why = "Reuse tested macros instead of writing your own."
+any = ["packages.yml", "dependencies.yml"]
+fix = "Copy skeleton/packages.yml."
+
+# ─────────────────────────────── staging
+
+[[rule]]
+id = "base.tests"
+stage = "staging"
+title = "dbt tests on keys (unique, not_null, relationships)"
+why = "Duplicate or orphan keys are the most common silent dbt bug."
+contains = { glob = "models/**/*.yml", pattern = '\b(unique|not_null)\b' }
+fix = "Add data_tests to the primary key of every model in its .yml."
+
+[[rule]]
+id = "ae.docs"
+stage = "staging"
+title = "Models and columns documented (descriptions in .yml)"
+why = "dbt docs is the data catalogue consumers read."
+contains = { glob = "models/**/*.yml", pattern = '^\s+description:' }
+fix = "Give every model (and its key columns) a description."
+
+[[rule]]
+id = "ae.ci-dbt"
+stage = "staging"
+title = "CI runs dbt build on every PR"
+why = "A PR that breaks a model or a test can't be merged."
+contains = { glob = ".github/workflows/*.y*ml", pattern = 'dbt (build|test)' }
+fix = "Copy skeleton .github/workflows/ci.yml (or --cloud gcp|snowflake overlay)."
+
+[[rule]]
+id = "ae.slim-ci"
+stage = "staging"
+severity = "should"
+title = "Slim CI: build only modified models, defer to prod"
+why = "Fast, cheap PR checks on large projects."
+contains = { glob = ".github/workflows/*.y*ml", pattern = 'state:modified|--defer' }
+fix = "dbt build --select state:modified+ --defer --state <prod manifest>."
+
+[[rule]]
+id = "ae.sql-lint"
+stage = "staging"
+severity = "should"
+title = "SQL linted in CI (sqlfluff)"
+why = "Consistent SQL style across models and authors."
+contains = { glob = "{.github/workflows/*.y*ml,.pre-commit-config.yaml}", pattern = 'sqlfluff' }
+fix = "uv run sqlfluff lint models in CI + pre-commit hook."
+
+[[rule]]
+id = "ae.freshness"
+stage = "staging"
+severity = "should"
+title = "Source freshness configured"
+why = "Know when upstream loads stop, before stale numbers reach a dashboard."
+contains = { glob = "models/**/*.yml", pattern = 'freshness:' }
+fix = "Add loaded_at_field + freshness to _sources.yml; run dbt source freshness in prod."
+
+[[rule]]
+id = "ae.conventions"
+stage = "staging"
+severity = "should"
+title = "Modelling conventions written down"
+why = "Naming, layering and materialisation rules everyone (and agents) follow."
+any = ["docs/conventions.md", "docs/style_guide.md", "STYLEGUIDE.md", "docs/style-guide.md"]
+fix = "Copy skeleton/docs/conventions.md."
+
+# ─────────────────────────────── prod
+
+[[rule]]
+id = "ae.prod-job"
+stage = "prod"
+title = "Scheduled prod run (dbt build) with a prod target"
+why = "Marts refresh without anyone running dbt from a laptop."
+any = ["dags/*.py", "dags/**/*.py", "dbt_cloud.yml"]
+contains = { glob = "{.github/workflows/*.y*ml,**/*.tf}", pattern = 'cron:|google_cloud_scheduler_job|aws_scheduler_schedule' }
+fix = "Use --cloud gcp|snowflake to get .github/workflows/dbt-prod.yml, or a Composer DAG / dbt Cloud job."
+
+[[rule]]
+id = "ae.prod-target"
+stage = "prod"
+title = "Separate prod target in profiles"
+why = "Prod writes to prod datasets with prod credentials, never a developer's."
+when = ["**/profiles.yml"]
+contains = { glob = "**/profiles.yml", pattern = '^\s+prod:' }
+fix = "Add a prod output to profiles/profiles.yml."
+
+[[rule]]
+id = "ae.alerting"
+stage = "prod"
+title = "Failed runs / tests / freshness alert someone"
+why = "A failed dbt build otherwise means silently stale dashboards."
+any = ["monitoring/*"]
+contains = { glob = ".github/workflows/*.y*ml", pattern = 'if: failure\(\)|elementary|slack' }
+fix = "Failure step in dbt-prod.yml (opens an issue) or Slack / elementary alerts."
+
+[[rule]]
+id = "ae.exposures"
+stage = "prod"
+severity = "should"
+title = "Exposures declare dashboards/apps that depend on marts"
+why = "You can see what breaks downstream before you change a model."
+contains = { glob = "models/**/*.yml", pattern = '^exposures:' }
+fix = "models/marts/_exposures.yml (see skeleton)."
+
+[[rule]]
+id = "ae.docs-published"
+stage = "prod"
+severity = "should"
+title = "dbt docs generated and published"
+why = "Consumers can browse lineage and definitions."
+contains = { glob = ".github/workflows/*.y*ml", pattern = 'dbt docs generate' }
+fix = "Generate docs in the prod workflow and publish (GitHub Pages / GCS static site)."
+
+[[rule]]
+id = "ae.contracts"
+stage = "prod"
+severity = "should"
+title = "Model contracts on public marts"
+why = "Column names/types consumers rely on can't change by accident."
+contains = { glob = "models/**/*.yml", pattern = 'enforced:\s*true' }
+fix = "config: {contract: {enforced: true}} + data_type on each column of key marts."
+
+[[rule]]
+id = "ae.incremental"
+stage = "prod"
+severity = "should"
+manual = true
+title = "Large models are incremental and partitioned/clustered"
+why = "Full rebuilds of big tables on every run get slow and expensive."
+fix = "materialized='incremental' with unique_key + partition_by/cluster_by on big facts."
+
+[[rule]]
+id = "ae.access"
+stage = "prod"
+manual = true
+title = "Least-privilege prod credentials; PII masked / policy-tagged"
+why = "The transformation account can read everything raw; limit it and protect PII in marts."
+fix = "Dedicated SA/role, +grants on marts, policy tags / masking policies on PII columns."

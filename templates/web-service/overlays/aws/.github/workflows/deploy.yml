@@ -1,0 +1,39 @@
+name: deploy
+# main → build → staging (migrate, deploy, wait stable) → manual approval (environment "prod") → prod
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  id-token: write   # GitHub OIDC → IAM role; no long-lived keys
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    outputs:
+      image: ${{ steps.push.outputs.image }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: aws-actions/configure-aws-credentials@v4
+        with: { role-to-assume: "${{ vars.AWS_DEPLOY_ROLE_ARN }}", aws-region: eu-west-2 }
+      - id: ecr
+        uses: aws-actions/amazon-ecr-login@v2
+      - id: push
+        run: |
+          IMAGE=${{ steps.ecr.outputs.registry }}/{{project_slug}}:${{ github.sha }}
+          docker build -t $IMAGE . && docker push $IMAGE
+          echo "image=$IMAGE" >> $GITHUB_OUTPUT
+
+  staging:
+    needs: build
+    uses: ./.github/workflows/deploy-env.yml
+    with: { env: staging, image: "${{ needs.build.outputs.image }}" }
+    secrets: inherit
+
+  prod:
+    needs: [build, staging]
+    uses: ./.github/workflows/deploy-env.yml
+    with: { env: prod, image: "${{ needs.build.outputs.image }}" }
+    secrets: inherit

@@ -1,0 +1,43 @@
+name: deploy-env
+on:
+  workflow_call:
+    inputs:
+      env: { type: string, required: true }
+      image: { type: string, required: true }
+
+permissions:
+  contents: read
+  id-token: write
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    environment: ${{ inputs.env }}   # "prod" has required reviewers → manual approval
+    env:
+      CLUSTER: {{project_slug}}-${{ inputs.env }}
+      FAMILY: {{project_slug}}-${{ inputs.env }}
+    steps:
+      - uses: aws-actions/configure-aws-credentials@v4
+        with: { role-to-assume: "${{ vars.AWS_DEPLOY_ROLE_ARN }}", aws-region: eu-west-2 }
+      - run: aws ecs describe-task-definition --task-definition $FAMILY --query taskDefinition > task-def.json
+      - id: render
+        uses: aws-actions/amazon-ecs-render-task-definition@v1
+        with: { task-definition: task-def.json, container-name: app, image: "${{ inputs.image }}" }
+
+      - name: Migrate (one-off task running alembic upgrade head)
+        run: |
+          ARN=$(aws ecs register-task-definition --cli-input-json file://${{ steps.render.outputs.task-definition }} \
+                --query taskDefinition.taskDefinitionArn --output text)
+          TASK=$(aws ecs run-task --cluster $CLUSTER --launch-type FARGATE --task-definition $ARN \
+                 --network-configuration "${{ vars.ECS_NETWORK_CONFIG }}" \
+                 --overrides '{"containerOverrides":[{"name":"app","command":["uv","run","--no-sync","alembic","upgrade","head"]}]}' \
+                 --query 'tasks[0].taskArn' --output text)
+          aws ecs wait tasks-stopped --cluster $CLUSTER --tasks $TASK
+          test "$(aws ecs describe-tasks --cluster $CLUSTER --tasks $TASK --query 'tasks[0].containers[0].exitCode')" = "0"
+
+      - uses: aws-actions/amazon-ecs-deploy-task-definition@v2
+        with:
+          task-definition: ${{ steps.render.outputs.task-definition }}
+          cluster: ${{ env.CLUSTER }}
+          service: {{project_slug}}
+          wait-for-service-stability: true

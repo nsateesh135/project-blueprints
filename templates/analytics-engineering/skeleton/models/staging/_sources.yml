@@ -1,0 +1,22 @@
+version: 2
+
+sources:
+  - name: shop
+    description: Raw tables loaded by the ingestion pipeline (loading is not done in dbt).
+    schema: raw_shop
+    config:
+      loaded_at_field: _loaded_at
+      freshness:
+        warn_after: {count: 24, period: hour}
+        error_after: {count: 48, period: hour}
+    tables:
+      - name: orders
+        description: One row per order, as received from the shop database.
+        columns:
+          - name: id
+            data_tests: [unique, not_null]
+      - name: customers
+        description: One row per customer.
+        columns:
+          - name: id
+            data_tests: [unique, not_null]

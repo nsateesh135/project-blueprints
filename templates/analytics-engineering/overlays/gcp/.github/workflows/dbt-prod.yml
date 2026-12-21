@@ -1,0 +1,54 @@
+name: dbt-prod
+on:
+  schedule:
+    - cron: "0 6 * * *"     # daily 06:00 UTC — after the raw loads land
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+concurrency: dbt-prod
+
+permissions:
+  contents: read
+  id-token: write
+  issues: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    environment: prod        # add required reviewers / prod-only vars on this environment
+    env:
+      DBT_PROFILES_DIR: profiles
+      DBT_TARGET: prod
+      DBT_GCP_PROJECT: ${{ vars.GCP_PROJECT }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+      - uses: google-github-actions/auth@v2   # Workload Identity Federation — no JSON keys
+        with:
+          workload_identity_provider: ${{ vars.GCP_WIF_PROVIDER }}
+          service_account: ${{ vars.GCP_DBT_SA }}
+      - run: uv sync && uv run dbt deps
+      - run: uv run dbt source freshness
+      - run: uv run dbt build
+      - run: uv run dbt docs generate
+      - name: Save manifest for slim CI
+        uses: actions/upload-artifact@v4
+        with:
+          name: prod-manifest
+          path: target/manifest.json
+      - name: Save docs site (publish to GitHub Pages / GCS if wanted)
+        uses: actions/upload-artifact@v4
+        with:
+          name: dbt-docs
+          path: |
+            target/index.html
+            target/manifest.json
+            target/catalog.json
+      - name: Alert on failure
+        if: failure()
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh issue create --title "dbt prod run failed ($(date -u +%F))" \
+            --body "${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}"

@@ -1,0 +1,11 @@
+# Reproducible pipeline: `dvc repro`. Track real data with `dvc add data/raw/<file>` + a remote (gs:// or s3://).
+stages:
+  train:
+    cmd: python -m {{project_slug}}.train configs/params.yaml
+    deps: [src, data/sample/train.csv]
+    params: [configs/params.yaml:]
+    outs: [models/model.joblib]
+    metrics: [metrics/latest.json: {cache: false}]
+  evaluate:
+    cmd: python -m {{project_slug}}.evaluate configs/params.yaml
+    deps: [models/model.joblib, metrics/latest.json]

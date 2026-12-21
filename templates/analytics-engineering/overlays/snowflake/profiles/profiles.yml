@@ -1,0 +1,23 @@
+# Committed on purpose: no secrets here, everything comes from env vars.
+# Uses key-pair auth; put the private key in a secret, never in the repo.
+{{project_slug}}:
+  target: "{{ env_var('DBT_TARGET', 'dev') }}"
+  outputs:
+    dev: &snowflake
+      type: snowflake
+      account: "{{ env_var('SNOWFLAKE_ACCOUNT') }}"
+      user: "{{ env_var('SNOWFLAKE_USER') }}"
+      private_key: "{{ env_var('SNOWFLAKE_PRIVATE_KEY') }}"
+      role: "{{ env_var('SNOWFLAKE_ROLE', 'TRANSFORMER') }}"
+      warehouse: "{{ env_var('SNOWFLAKE_WAREHOUSE', 'TRANSFORMING') }}"
+      database: "{{ env_var('SNOWFLAKE_DATABASE', 'ANALYTICS') }}"
+      schema: "{{ env_var('DBT_DATASET', 'DBT_DEV') }}"
+      threads: 4
+    ci:
+      <<: *snowflake
+      schema: "{{ env_var('DBT_CI_SCHEMA', 'DBT_CI') }}"
+      threads: 8
+    prod:
+      <<: *snowflake
+      schema: "{{ env_var('DBT_PROD_DATASET', 'ANALYTICS') }}"
+      threads: 8

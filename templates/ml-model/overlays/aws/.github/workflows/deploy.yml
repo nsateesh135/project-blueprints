@@ -1,0 +1,43 @@
+name: deploy
+on:
+  push:
+    branches: [main]
+  schedule:
+    - cron: "0 3 * * 1"    # weekly retrain
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  id-token: write
+
+jobs:
+  train-register:
+    runs-on: ubuntu-latest
+    environment: prod
+    steps:
+      - uses: actions/checkout@v4
+      - uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ vars.AWS_DEPLOY_ROLE_ARN }}
+          aws-region: eu-west-2
+      - id: ecr
+        uses: aws-actions/amazon-ecr-login@v2
+      - run: |
+          IMAGE=${{ steps.ecr.outputs.registry }}/{{project_slug}}:${{ github.sha }}
+          docker build -t $IMAGE . && docker push $IMAGE
+          echo "IMAGE=$IMAGE" >> $GITHUB_ENV
+      - name: Train on SageMaker (same image)
+        run: |
+          aws sagemaker create-training-job \
+            --training-job-name {{project_slug}}-${GITHUB_SHA::12} \
+            --algorithm-specification TrainingImage=$IMAGE,TrainingInputMode=File \
+            --role-arn ${{ vars.SAGEMAKER_ROLE_ARN }} \
+            --output-data-config S3OutputPath=s3://${{ vars.MODEL_BUCKET }}/{{project_slug}}/ \
+            --resource-config InstanceType=ml.m5.large,InstanceCount=1,VolumeSizeInGB=10 \
+            --stopping-condition MaxRuntimeInSeconds=3600
+          aws sagemaker wait training-job-completed-or-stopped --training-job-name {{project_slug}}-${GITHUB_SHA::12}
+      - name: Register model version (Model Registry)
+        run: |
+          aws sagemaker create-model-package --model-package-group-name {{project_slug}} \
+            --model-approval-status PendingManualApproval \
+            --inference-specification "Containers=[{Image=$IMAGE,ModelDataUrl=s3://${{ vars.MODEL_BUCKET }}/{{project_slug}}/{{project_slug}}-${GITHUB_SHA::12}/output/model.tar.gz}],SupportedContentTypes=[text/csv],SupportedResponseMIMETypes=[text/csv]"

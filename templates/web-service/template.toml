@@ -1,0 +1,187 @@
+[template]
+name = "Web service / API"
+summary = "HTTP API or web app (FastAPI default, Flask fine): containerised, Postgres, migrations, staged CD to Cloud Run / ECS."
+
+[template.detect]
+files = ["alembic.ini", "migrations/**", "templates/*.html", "app.py", "wsgi.py", "Procfile", "skaffold.yaml", "deploy/clouddeploy.yaml"]
+contains = [
+  { glob = "**/*.py", pattern = "from fastapi import|from flask import|from django|import uvicorn|gunicorn" },
+]
+
+# ─────────────────────────────── dev
+
+[[rule]]
+id = "web.docker"
+stage = "dev"
+title = "Runs in a container (Dockerfile)"
+why = "The image you test locally is the image that runs in Cloud Run / ECS."
+any = ["Dockerfile", "**/Dockerfile"]
+fix = "Copy templates/web-service/skeleton/Dockerfile + .dockerignore."
+
+[[rule]]
+id = "web.dockerignore"
+stage = "dev"
+severity = "should"
+title = ".dockerignore next to the Dockerfile"
+why = "Keeps .env, .git, local DBs and tests out of the image."
+when = ["Dockerfile", "**/Dockerfile"]
+any = [".dockerignore", "**/.dockerignore"]
+fix = "Copy templates/web-service/skeleton/.dockerignore."
+
+[[rule]]
+id = "web.compose-db"
+stage = "dev"
+severity = "should"
+title = "docker-compose runs the app with a real database (Postgres), not a committed SQLite file"
+why = "Dev should match prod's database engine; SQLite files in git leak data and drift."
+contains = { glob = "**/*compose*.{yml,yaml}", pattern = "postgres|mysql|mariadb" }
+fix = "Copy templates/web-service/skeleton/docker-compose.yml (api + postgres + migrate)."
+
+[[rule]]
+id = "web.layout"
+stage = "dev"
+severity = "should"
+title = "App code in a package (routes / models / db / settings split)"
+why = "A single app.py stops scaling past a few routes and is hard to test."
+any = ["src/**/*.py", "app/**/*.py"]
+fix = "src/<pkg>/{main.py, settings.py, db.py, models.py, schemas.py, api/routes.py} — see skeleton."
+
+[[rule]]
+id = "web.settings"
+stage = "dev"
+title = "Settings from environment (DATABASE_URL, secrets), not hard-coded"
+why = "Same image runs in dev, staging and prod; secrets never in code."
+any = ["**/settings.py", "**/config.py", "config/*"]
+contains = { glob = "**/*.py", pattern = "BaseSettings|os\\.environ|os\\.getenv" }
+fix = "Use src/<pkg>/settings.py reading env vars."
+
+[[rule]]
+id = "web.health"
+stage = "dev"
+title = "Health endpoint (/health, plus /ready that checks the DB)"
+why = "Load balancers, Cloud Run and uptime checks need something cheap to probe."
+contains = { glob = "**/*.py", pattern = "[\"'](/health|/healthz|/ready|/livez)" }
+fix = "Add GET /health (no deps) and GET /ready (SELECT 1) — see skeleton api/routes.py."
+
+[[rule]]
+id = "web.logging"
+stage = "dev"
+severity = "should"
+title = "Structured (JSON) logging with request logs"
+why = "Cloud Logging / CloudWatch can filter and alert on fields only if logs are structured."
+contains = { glob = "**/*.py", pattern = "structlog|JsonFormatter|jsonlogger|class \\w*Formatter|logging\\.config" }
+fix = "Copy src/<pkg>/logging_config.py from the skeleton."
+
+# ─────────────────────────────── staging
+
+[[rule]]
+id = "web.api-tests"
+stage = "staging"
+title = "API tests through a test client (no running server or real DB needed)"
+why = "Exercises routing, validation and DB code on every PR."
+contains = { glob = "tests/**/*.py", pattern = "TestClient|test_client|AsyncClient" }
+fix = "tests/conftest.py with in-memory SQLite + dependency override, tests/test_api.py — see skeleton."
+
+[[rule]]
+id = "web.migrations"
+stage = "staging"
+title = "Schema changes via migrations (Alembic / Flask-Migrate / Django)"
+why = "create_all() at startup can't alter tables in prod; migrations are reviewable and reversible."
+any = ["alembic.ini", "migrations/**", "**/migrations/*.py"]
+fix = "uv add alembic && alembic init migrations (or copy the skeleton's migrations/)."
+
+[[rule]]
+id = "web.ci-image"
+stage = "staging"
+title = "CI builds the container image on every PR"
+why = "A broken Dockerfile is found in review, not during the deploy."
+any = ["cloudbuild*.yaml"]
+contains = { glob = ".github/workflows/*.{yml,yaml}", pattern = "docker build|docker/build-push-action|gcloud builds submit" }
+fix = "Add the build-image job from templates/web-service/skeleton/.github/workflows/ci.yml."
+
+[[rule]]
+id = "web.staging-env"
+stage = "staging"
+severity = "should"
+title = "A staging environment that is deployed before prod"
+why = "Migrations and config get tried somewhere that isn't production."
+contains = { glob = "**/*.{yml,yaml,tf}", pattern = "staging" }
+fix = "Scaffold with --cloud gcp|aws: deploy.yml deploys to staging first."
+
+# ─────────────────────────────── prod
+
+[[rule]]
+id = "web.cd"
+stage = "prod"
+title = "Continuous deployment (build → push → deploy)"
+why = "Prod changes only through reviewed, repeatable automation."
+any = [".github/workflows/deploy*.{yml,yaml}", ".github/workflows/cd*.{yml,yaml}", "cloudbuild*.yaml", "deploy/clouddeploy.yaml", "skaffold.yaml"]
+fix = "Scaffold with --cloud gcp|aws to get .github/workflows/deploy.yml."
+
+[[rule]]
+id = "web.promotion"
+stage = "prod"
+title = "Promotion staging → prod with manual approval"
+why = "A human signs off after staging is verified; prod never gets an untested build."
+contains = { glob = "**/*.{yml,yaml}", pattern = "environment:\\s*(prod|production)|\\benv:\\s*(prod|production)\\b|promote|requireApproval" }
+fix = "deploy.yml: prod job `needs: staging` with `environment: prod` (add required reviewers in GitHub)."
+
+[[rule]]
+id = "web.migrations-in-pipeline"
+stage = "prod"
+title = "Migrations run by the deploy pipeline, before the new version takes traffic"
+why = "Manual migrations get forgotten or run against the wrong database."
+contains = { glob = "**/{deploy*,cloudbuild*,cd*}.{yml,yaml}", pattern = "alembic upgrade|flask db upgrade|manage\\.py migrate|migrate" }
+fix = "Run `alembic upgrade head` as a Cloud Run job / ECS task in deploy.yml (see overlay)."
+
+[[rule]]
+id = "web.autoscaling"
+stage = "prod"
+severity = "should"
+title = "Autoscaling limits and min instances set deliberately"
+why = "Max caps cost and DB connections; min avoids cold starts on user traffic."
+contains = { glob = "**/*.{tf,yml,yaml}", pattern = "min_instance_count|max_instance_count|minScale|maxScale|aws_appautoscaling|min-instances" }
+fix = "Set scaling in terraform/main.tf (see overlay)."
+
+[[rule]]
+id = "web.alerting"
+stage = "prod"
+title = "Uptime check + error-rate (5xx) alerting"
+why = "You find out it's down before users tell you."
+any = ["monitoring/*", "alerts/*"]
+contains = { glob = "**/*.tf", pattern = "google_monitoring_uptime_check_config|google_monitoring_alert_policy|aws_cloudwatch_metric_alarm|aws_route53_health_check" }
+fix = "Uptime check on /health and an alert policy on 5xx rate in terraform/ (see overlay)."
+
+[[rule]]
+id = "web.secrets-wired"
+stage = "prod"
+title = "Secrets injected from Secret Manager / Secrets Manager by the deploy config"
+why = "DATABASE_URL and API keys never sit in env files or images."
+contains = { glob = "**/*.{tf,yml,yaml}", pattern = "secret_key_ref|google_secret_manager|secretsmanager|valueFrom|--set-secrets" }
+fix = "See overlay terraform: env value_source.secret_key_ref (GCP) / container `secrets` (AWS)."
+
+[[rule]]
+id = "web.rollback"
+stage = "prod"
+severity = "should"
+title = "Rollback is a documented one-liner (or automatic)"
+why = "At 3am you need the command, not a search."
+contains = { glob = "**/*.{md,tf}", pattern = "update-traffic|update-service|deployment_circuit_breaker|rollout undo|clouddeploy.*rollback" }
+fix = "Fill the Rollback section of docs/runbook.md (skeleton has the commands)."
+
+[[rule]]
+id = "web.auth"
+stage = "prod"
+manual = true
+title = "Authentication/authorisation on every non-public route; HTTPS only"
+why = "Unauthenticated write endpoints on the internet get abused within hours."
+fix = "IAP / Cloud Run IAM, API Gateway, OAuth/JWT, or the API-key dependency in the skeleton; never --allow-unauthenticated for internal tools."
+
+[[rule]]
+id = "web.db-backups"
+stage = "prod"
+severity = "should"
+manual = true
+title = "Managed database with automated backups and point-in-time recovery"
+why = "The data is the product; containers are disposable, the DB isn't."
+fix = "Cloud SQL / RDS with backups + PITR enabled; test a restore once."

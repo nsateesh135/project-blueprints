@@ -1,0 +1,15 @@
+name: model-ci
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+jobs:
+  train-evaluate:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+      - run: uv sync
+      - run: make train       # sample data, configs/params.yaml
+      - run: make evaluate    # fails the PR if metrics drop below thresholds

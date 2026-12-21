@@ -1,0 +1,11 @@
+{
+  "version": "0",
+  "id": "53dc4d37-cffa-4f76-80c9-8b7d4a4d2eaa",
+  "detail-type": "Scheduled Event",
+  "source": "aws.scheduler",
+  "account": "123456789012",
+  "time": "2024-01-01T06:00:00Z",
+  "region": "eu-west-2",
+  "resources": [],
+  "detail": {"run_date": "2024-01-01"}
+}

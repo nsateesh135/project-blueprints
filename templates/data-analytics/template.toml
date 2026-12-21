@@ -1,0 +1,201 @@
+[template]
+name = "Data Analytics (analysis, notebooks, dashboards)"
+summary = "Question-first analysis: numbered notebooks, SQL files, tested metric helpers, findings, and a refreshed report/dashboard."
+
+[template.detect]
+files = ["notebooks/**", "**/*.ipynb", "reports/**", "dashboards/**", "docs/dashboard_spec.md", "**/*.pbix", "**/*.twb*", "**/*.lkml"]
+contains = [
+  { glob = "**/*.ipynb", pattern = 'import (pandas|matplotlib|seaborn|plotly)' },
+]
+
+# Analytics work isn't always shipped through CI — keep it, but as a recommendation.
+[[rule]]
+id = "base.ci"
+stage = "staging"
+severity = "should"
+title = "CI runs lint and tests on every PR"
+why = "Catches broken helpers and notebook lint before a shared report goes wrong."
+any = [".github/workflows/*.yml", ".github/workflows/*.yaml", ".gitlab-ci.yml"]
+fix = "Copy templates/_base/skeleton/.github/workflows/ci.yml."
+
+[[rule]]
+id = "base.tests"
+stage = "staging"
+severity = "should"
+title = "Tests for metric calculations and helpers"
+why = "A wrong metric formula is the costliest analytics bug, and the easiest to test."
+any = ["tests/**/test_*.py", "**/test_*.py"]
+fix = "Unit-test src/<pkg>/metrics.py with small hand-checked inputs."
+
+# ─────────────────────────────── dev
+
+[[rule]]
+id = "da.question"
+stage = "dev"
+title = "README starts with the question being answered"
+why = "An analysis without a stated question can't be judged or reused."
+contains = { glob = "README.md", pattern = '^#+ .*(question|objective|problem)' }
+fix = "Add '## Question' as the first section (copy the skeleton README)."
+
+[[rule]]
+id = "da.nbstripout"
+stage = "dev"
+title = "Notebook outputs stripped before commit"
+why = "Outputs leak data/PII and tokens, and make diffs unreadable."
+when = ["**/*.ipynb"]
+contains = { glob = "{.pre-commit-config.yaml,.gitattributes}", pattern = 'nbstripout' }
+fix = "Base .pre-commit-config.yaml includes nbstripout; run `pre-commit install`."
+
+[[rule]]
+id = "da.notebook-layout"
+stage = "dev"
+severity = "should"
+title = "Notebooks live in notebooks/ and are numbered in run order"
+why = "Anyone can tell what to run first: 01_explore → 02_analysis → 03_..."
+when = ["**/*.ipynb"]
+any = ["notebooks/[0-9][0-9]_*.ipynb", "notebooks/*/[0-9][0-9]_*.ipynb"]
+fix = "Move notebooks to notebooks/ and rename 01_<step>.ipynb, 02_<step>.ipynb ..."
+
+[[rule]]
+id = "da.helpers"
+stage = "dev"
+severity = "should"
+title = "Reusable code in src/, not copy-pasted between notebooks"
+why = "Helpers in a package can be tested and shared; notebook cells can't."
+any = ["src/**/*.py"]
+fix = "Move loading, metric and plotting code to src/<pkg>/ (see skeleton)."
+
+[[rule]]
+id = "da.sql-files"
+stage = "dev"
+severity = "should"
+title = "Queries live in .sql files"
+why = "Reviewable, lintable and reusable in the BI tool — not strings buried in cells."
+any = ["sql/*.sql", "queries/*.sql", "**/*.sql"]
+fix = "Put queries in sql/NN_<name>.sql and load them with read_sql()."
+
+[[rule]]
+id = "da.sample-data"
+stage = "dev"
+severity = "should"
+title = "Small sample data so the analysis runs without warehouse access"
+why = "Reviewers and CI can run the notebooks; real data stays out of git."
+any = ["data/sample/*"]
+fix = "Add a few anonymised rows to data/sample/."
+
+[[rule]]
+id = "da.data-dictionary"
+stage = "dev"
+severity = "should"
+title = "Data sources and fields described"
+why = "Where the numbers come from, period covered, grain, and known quirks."
+any = ["data/README.md", "docs/data_dictionary.md", "docs/data-dictionary.md"]
+fix = "Fill data/README.md (skeleton)."
+
+[[rule]]
+id = "da.env"
+stage = "dev"
+severity = "should"
+title = "Reproducible environment (devcontainer or Docker)"
+why = "Notebooks run the same for a reviewer as for you."
+any = [".devcontainer/devcontainer.json", "Dockerfile", "environment.yml"]
+fix = "Copy skeleton/.devcontainer/devcontainer.json."
+
+# ─────────────────────────────── staging (ready to share / review)
+
+[[rule]]
+id = "da.findings"
+stage = "staging"
+title = "Findings written up, not only in notebook cells"
+why = "Stakeholders read the conclusion, not the code."
+any = ["reports/*.md", "reports/*.pdf", "reports/*.html", "docs/findings.md"]
+contains = { glob = "README.md", pattern = '^#+ .*(findings|results|conclusion|insights|tl;dr)' }
+fix = "Fill '## Findings' / '## TL;DR' in the README or write reports/findings.md."
+
+[[rule]]
+id = "da.assumptions"
+stage = "staging"
+title = "Assumptions and limitations stated"
+why = "Numbers without caveats get over-trusted and misused."
+contains = { glob = "{README.md,docs/*.md,reports/*.md}", pattern = 'assumption|limitation|caveat' }
+fix = "Add '## Assumptions & limitations' to the README."
+
+[[rule]]
+id = "da.reproducible"
+stage = "staging"
+severity = "should"
+title = "Whole analysis re-runs from one command"
+why = "Proves notebooks run top-to-bottom; the base for a scheduled refresh."
+any = ["dvc.yaml"]
+contains = { glob = "{Makefile,justfile}", pattern = 'nbconvert .*--execute|papermill|quarto render' }
+fix = "`make report` executes every notebook with nbconvert (skeleton Makefile)."
+
+[[rule]]
+id = "da.peer-review"
+stage = "staging"
+severity = "should"
+manual = true
+title = "Analysis reviewed by a second person"
+why = "Fresh eyes catch join fan-outs, wrong filters and survivorship bias."
+fix = "Open a PR; reviewer re-runs `make report` and checks numbers against a known source."
+
+# ─────────────────────────────── prod (a scheduled / shared report or dashboard)
+
+[[rule]]
+id = "da.metric-definitions"
+stage = "prod"
+title = "Metric definitions documented (single source of truth)"
+why = "Two dashboards with two definitions of 'active user' destroy trust."
+any = ["docs/metrics.md", "metrics/*.yml", "models/**/metrics*.yml", "semantic_models/*"]
+fix = "docs/metrics.md: name, formula, grain, filters, owner — matching src/<pkg>/metrics.py."
+
+[[rule]]
+id = "da.dashboard-spec"
+stage = "prod"
+title = "Dashboard / report spec (audience, KPIs, filters, layout)"
+why = "Agreed scope before building; the reference when someone asks 'what is this tile?'."
+any = ["docs/dashboard_spec.md", "dashboards/*", "**/*.lkml", "looker/*"]
+fix = "Fill docs/dashboard_spec.md (skeleton)."
+
+[[rule]]
+id = "da.refresh"
+stage = "prod"
+title = "Data refresh is scheduled"
+why = "A shared dashboard with stale data is worse than none."
+any = ["dags/*.py"]
+contains = { glob = "{.github/workflows/*.y*ml,docs/dashboard_spec.md}", pattern = 'cron:|refresh schedule:[ \t*]*[A-Za-z0-9]' }
+fix = "skeleton .github/workflows/refresh.yml, or BI-tool / scheduled-query refresh recorded in the dashboard spec."
+
+[[rule]]
+id = "da.owner"
+stage = "prod"
+title = "Named owner and refresh SLA"
+why = "Someone answers when the numbers look wrong."
+contains = { glob = "{docs/dashboard_spec.md,README.md,docs/runbook.md}", pattern = 'owner:?\**[ \t]*[A-Za-z]' }
+fix = "Set 'Owner:' in docs/dashboard_spec.md."
+
+[[rule]]
+id = "da.refresh-alerting"
+stage = "prod"
+severity = "should"
+title = "Failed refreshes alert someone"
+why = "Silent refresh failures mean silently stale numbers."
+contains = { glob = ".github/workflows/*.y*ml", pattern = 'if: failure\(\)' }
+fix = "Failure step in refresh.yml (opens an issue), or BI-tool alerting."
+
+[[rule]]
+id = "da.access"
+stage = "prod"
+manual = true
+title = "Access control: shared with the right groups; PII restricted"
+why = "Dashboards get forwarded; row-level data shouldn't."
+fix = "Share with groups not individuals; aggregate or mask PII; row-level security where needed."
+
+[[rule]]
+id = "da.reconciled"
+stage = "prod"
+severity = "should"
+manual = true
+title = "Headline numbers reconciled against a source of truth"
+why = "Matching finance/product numbers once avoids weeks of 'why is yours different'."
+fix = "Note in the README which system you reconciled with, when, and the difference."

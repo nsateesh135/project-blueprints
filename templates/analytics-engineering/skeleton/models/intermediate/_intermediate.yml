@@ -1,0 +1,5 @@
+version: 2
+
+models:
+  - name: int_orders_with_customers
+    description: Orders joined to their customer. Ephemeral building block for marts.

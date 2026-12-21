@@ -1,0 +1,39 @@
+name: deploy
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  id-token: write   # GitHub OIDC → IAM role; no long-lived AWS keys
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    environment: prod
+    steps:
+      - uses: actions/checkout@v4
+      - uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ vars.AWS_DEPLOY_ROLE_ARN }}
+          aws-region: eu-west-2
+      - id: ecr
+        uses: aws-actions/amazon-ecr-login@v2
+      - id: build
+        run: |
+          IMAGE=${{ steps.ecr.outputs.registry }}/{{project_slug}}:${{ github.sha }}
+          docker build -t $IMAGE . && docker push $IMAGE
+          echo "image=$IMAGE" >> $GITHUB_OUTPUT
+      - id: taskdef
+        uses: aws-actions/amazon-ecs-render-task-definition@v1
+        with:
+          task-definition: .aws/task-definition.json
+          container-name: app
+          image: ${{ steps.build.outputs.image }}
+      - uses: aws-actions/amazon-ecs-deploy-task-definition@v2
+        with:
+          task-definition: ${{ steps.taskdef.outputs.task-definition }}
+          service: {{project_slug}}
+          cluster: ${{ vars.ECS_CLUSTER }}
+          wait-for-service-stability: true
